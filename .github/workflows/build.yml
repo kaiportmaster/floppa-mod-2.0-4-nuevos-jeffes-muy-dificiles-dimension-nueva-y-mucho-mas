@@ -1,0 +1,88 @@
+name: Compilar Big Floppa Mod
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar tu mod
+        uses: actions/checkout@v4
+        with:
+          path: mod
+
+      - name: Descargar la plantilla de compilacion
+        uses: actions/checkout@v4
+        with:
+          repository: GTNewHorizons/ExampleMod1.7.10
+          path: plantilla
+
+      - name: Preparar el proyecto
+        working-directory: plantilla
+        run: |
+          rm -rf src
+          zip=$(find ../mod -name '*.zip' -not -path '*/.git/*' -printf '%f\t%p\n' | sort -V | tail -n 1 | cut -f2)
+          if [ -n "$zip" ]; then
+            echo "Usando $zip"
+            rm -rf ../mod/descomprimido
+            unzip -oq "$zip" -d ../mod/descomprimido
+            base=../mod/descomprimido
+          else
+            base=../mod
+          fi
+          principal=$(find "$base" -type f -path '*main/java/com/bigfloppa/mod/FloppaMod.java' | head -n 1)
+          if [ -z "$principal" ]; then
+            echo "error: no se encontro el codigo del mod. Archivos en el repositorio:"
+            find ../mod -type f -not -path '*/.git/*'
+            exit 1
+          fi
+          mkdir src
+          cp -r "${principal%/java/com/bigfloppa/mod/FloppaMod.java}" src/main
+          poner() {
+            if grep -qE "^$1[[:space:]]*=" gradle.properties; then
+              sed -i -E "s|^$1[[:space:]]*=.*|$1 = $2|" gradle.properties
+            else
+              echo "$1 = $2" >> gradle.properties
+            fi
+          }
+          poner modName "Big Floppa Mod"
+          poner modId floppamod
+          poner modGroup com.bigfloppa.mod
+          poner generateGradleTokenClass ""
+
+      - name: Ver versiones de Java necesarias
+        id: java
+        working-directory: plantilla
+        run: |
+          {
+            echo "versiones<<FIN"
+            printf '8\n17\n21\n'
+            sed -n 's/^toolchainVersion=//p' gradle/gradle-daemon-jvm.properties 2>/dev/null || true
+            echo "FIN"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Instalar Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: ${{ steps.java.outputs.versiones }}
+
+      - name: Compilar
+        working-directory: plantilla
+        env:
+          VERSION: "0.2"
+        run: |
+          chmod +x gradlew
+          ./gradlew --stacktrace assemble
+
+      - name: Guardar el .jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: BigFloppaMod-jar
+          path: |
+            plantilla/build/libs/*.jar
+            !plantilla/build/libs/*-dev*.jar
+            !plantilla/build/libs/*-sources.jar
+          if-no-files-found: error
